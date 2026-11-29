@@ -1,0 +1,319 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>CHENO — Chess × UNO Hybrid</title>
+  <link rel="stylesheet" href="/css/styles.css" />
+</head>
+<body>
+  <div id="app" class="app-root">
+    <!-- Toast Banner -->
+    <div id="toast-container" class="toast-container" aria-live="polite"></div>
+
+    <!-- MAIN MENU -->
+    <section id="screen-menu" class="screen screen-menu active">
+      <div class="menu-card">
+        <div class="brand-badge">2-PLAYER REAL-TIME STRATEGY</div>
+        <h1 class="brand-title">
+          <span class="brand-ch">CH</span><span class="brand-eno">ENO</span>
+        </h1>
+        <p class="brand-subtitle">Chess Spatial Tactics × UNO Target Dictation</p>
+
+        <div class="menu-color-strip" aria-hidden="true">
+          <span class="chip chip-green">Green · Host Power</span>
+          <span class="chip chip-red">Red · Host Pawn</span>
+          <span class="chip chip-yellow">Yellow · Guest Pawn</span>
+          <span class="chip chip-blue">Blue · Guest Power</span>
+        </div>
+
+        <div class="menu-actions">
+          <button id="btn-menu-play" class="btn btn-primary btn-lg">
+            <span>⚔️</span> Play with Friend
+          </button>
+          <button id="btn-menu-tutorial" class="btn btn-secondary btn-lg">
+            <span>✨</span> Interactive How to Play
+          </button>
+          <button id="btn-menu-settings" class="btn btn-ghost btn-lg">
+            <span>⚙️</span> Settings
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <!-- PLAY WITH FRIEND LOBBY -->
+    <section id="screen-lobby" class="screen screen-lobby">
+      <div class="panel lobby-panel">
+        <div class="panel-header">
+          <button id="btn-lobby-back" class="btn btn-ghost btn-sm">← Back</button>
+          <h2>Play with Friend</h2>
+          <span id="lobby-ws-pill" class="ws-pill offline">Connecting...</span>
+        </div>
+
+        <div class="lobby-name-row">
+          <label for="input-player-name">Your Display Name</label>
+          <input id="input-player-name" type="text" maxlength="20" placeholder="Enter your name" value="Player" />
+        </div>
+
+        <div id="lobby-choice-grid" class="lobby-grid">
+          <div class="lobby-box">
+            <h3>Create Online Room</h3>
+            <p>Generate a 6-character join code and share it with your friend.</p>
+            <button id="btn-create-room" class="btn btn-primary btn-full">Create Room</button>
+          </div>
+
+          <div class="lobby-box">
+            <h3>Join Friend's Room</h3>
+            <p>Enter your friend's 6-character code to jump straight in.</p>
+            <div class="join-row">
+              <input id="input-room-code" type="text" maxlength="6" placeholder="ABC123" autocomplete="off" />
+              <button id="btn-join-room" class="btn btn-accent">Join</button>
+            </div>
+          </div>
+        </div>
+
+        <div id="lobby-waiting-box" class="lobby-waiting hidden">
+          <div class="waiting-code-label">SHARE THIS 6-CHARACTER JOIN CODE</div>
+          <div class="waiting-code-row">
+            <span id="waiting-room-code" class="room-code-display">------</span>
+            <button id="btn-copy-code" class="btn btn-secondary btn-sm">Copy Code</button>
+            <button id="btn-copy-link" class="btn btn-secondary btn-sm">Copy Invite Link</button>
+          </div>
+          <div class="heartbeat-row">
+            <span class="pulse-dot"></span>
+            <span id="waiting-status-text">Waiting for friend to join (2s heartbeat active)...</span>
+          </div>
+          <button id="btn-cancel-room" class="btn btn-danger btn-sm">Cancel Room</button>
+        </div>
+
+        <div class="lobby-divider"><span>OR PLAY ON ONE DEVICE</span></div>
+        <button id="btn-start-local" class="btn btn-secondary btn-full">
+          <span>🪑</span> Start Local 2-Player Match (Same Screen)
+        </button>
+      </div>
+    </section>
+
+    <!-- INTERACTIVE HOW TO PLAY -->
+    <section id="screen-tutorial" class="screen screen-tutorial">
+      <div class="panel tutorial-panel">
+        <div class="panel-header">
+          <button id="btn-tutorial-back" class="btn btn-ghost btn-sm">← Main Menu</button>
+          <h2>Interactive How to Play</h2>
+          <span id="tut-step-counter" class="step-pill">Step 1 / 5</span>
+        </div>
+
+        <div class="tutorial-body">
+          <div class="tutorial-board-col">
+            <div id="tut-mini-board" class="mini-board"></div>
+            <div id="tut-board-caption" class="tut-caption"></div>
+          </div>
+
+          <div class="tutorial-info-col">
+            <h3 id="tut-title"></h3>
+            <p id="tut-desc" class="tut-desc"></p>
+            <div id="tut-interactive-zone" class="tut-interactive-zone"></div>
+            <div id="tut-feedback" class="tut-feedback"></div>
+          </div>
+        </div>
+
+        <div class="tutorial-footer">
+          <button id="btn-tut-prev" class="btn btn-ghost">← Previous</button>
+          <div id="tut-dots" class="tut-dots"></div>
+          <button id="btn-tut-next" class="btn btn-primary">Next →</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ACTIVE GAMEPLAY SCREEN (15% Top / 60% Middle / 25% Bottom) -->
+    <section id="screen-game" class="screen screen-game">
+      <!-- TOP 15%: Opponent Status, Capture Rack, Opponent Hand (5 cards face down) -->
+      <header class="zone-top">
+        <div class="player-meta opponent-meta">
+          <div class="player-identity">
+            <span id="opp-heartbeat-dot" class="hb-dot online" title="2s Heartbeat"></span>
+            <div>
+              <div class="player-name-row">
+                <span id="opp-name" class="player-name">Opponent</span>
+                <span id="opp-side-badge" class="side-badge">Guest</span>
+              </div>
+              <div id="opp-deck-info" class="deck-sub">Deck: 18 · Used: 0</div>
+            </div>
+          </div>
+          <div id="opp-captures" class="capture-rack" title="Pieces captured by opponent"></div>
+        </div>
+
+        <div id="opp-hand" class="opp-hand" aria-label="Opponent hand (face down)"></div>
+      </header>
+
+      <!-- MIDDLE 60%: Top-bar Abort/End Game + Dynamic 8x8 Chess Board -->
+      <main class="zone-middle">
+        <div class="board-topbar">
+          <div class="turn-pill-group">
+            <span id="game-room-badge" class="room-mini-badge">ROOM</span>
+            <span id="game-turn-badge" class="turn-badge">Turn 1</span>
+            <span id="game-phase-banner" class="phase-banner">Host Plays a Card</span>
+          </div>
+
+          <div class="topbar-controls">
+            <div id="active-card-chip" class="active-card-chip hidden"></div>
+            <button id="btn-game-settings" class="btn btn-ghost btn-xs" title="Settings">⚙️</button>
+            <button id="btn-abort-game" class="btn btn-danger btn-xs">Abort / End Game</button>
+          </div>
+        </div>
+
+        <div class="board-stage">
+          <div id="chess-board-wrap" class="chess-board-wrap">
+            <div id="chess-board" class="chess-board" role="grid" aria-label="CHENO 8x8 Chess Board"></div>
+          </div>
+        </div>
+      </main>
+
+      <!-- BOTTOM 25%: Local Player Status, Interactive Action Feed, and 5-Card Playable Hand -->
+      <footer class="zone-bottom">
+        <div class="bottom-left-col">
+          <div class="player-meta local-meta">
+            <div class="player-identity">
+              <span id="local-side-dot" class="side-dot"></span>
+              <div>
+                <div class="player-name-row">
+                  <span id="local-name" class="player-name">You</span>
+                  <span id="local-side-badge" class="side-badge">Host</span>
+                </div>
+                <div id="local-deck-info" class="deck-sub">Deck: 18 · Used: 0</div>
+              </div>
+            </div>
+            <div id="local-captures" class="capture-rack" title="Pieces you captured"></div>
+          </div>
+
+          <div id="action-feed" class="action-feed" aria-live="polite"></div>
+        </div>
+
+        <div class="bottom-hand-col">
+          <div id="hand-prompt" class="hand-prompt">Your 5-Card Hand</div>
+          <div id="local-hand" class="local-hand"></div>
+        </div>
+      </footer>
+    </section>
+
+    <!-- OVERLAY: FULLSCREEN ANIMATED DECK RESHUFFLE SEQUENCE -->
+    <div id="overlay-reshuffle" class="overlay overlay-reshuffle hidden" role="dialog" aria-modal="true">
+      <div class="reshuffle-stage">
+        <div id="reshuffle-title" class="reshuffle-title">Deck Empty — Reshuffling Used Cards!</div>
+        <div class="reshuffle-cards-stage" id="reshuffle-cards-stage">
+          <div class="shuffle-card sc-1">CHENO</div>
+          <div class="shuffle-card sc-2">CHENO</div>
+          <div class="shuffle-card sc-3">CHENO</div>
+          <div class="shuffle-card sc-4">CHENO</div>
+          <div class="shuffle-card sc-5">CHENO</div>
+        </div>
+        <div class="reshuffle-progress-track">
+          <div id="reshuffle-progress-bar" class="reshuffle-progress-bar"></div>
+        </div>
+        <div id="reshuffle-subtitle" class="reshuffle-subtitle">Shuffling deck...</div>
+      </div>
+    </div>
+
+    <!-- MODAL: WILD COLOR CHOICE -->
+    <div id="modal-wild" class="modal hidden" role="dialog" aria-modal="true">
+      <div class="modal-card">
+        <h3>Wild Card — Choose Target Color Row</h3>
+        <p>Force your opponent to move a piece from one of their color rows:</p>
+        <div id="wild-color-options" class="modal-choice-grid"></div>
+      </div>
+    </div>
+
+    <!-- MODAL: REVERSE CHOICE -->
+    <div id="modal-reverse" class="modal hidden" role="dialog" aria-modal="true">
+      <div class="modal-card">
+        <h3>Reverse Card — Choose Your Effect</h3>
+        <p>Your selection is broadcast live to your opponent.</p>
+        <div class="modal-choice-stack">
+          <button id="btn-reverse-swap" class="choice-card-btn">
+            <strong>Option A: Swap 2 Opponent Pieces</strong>
+            <span>Pick any two opponent pieces on the board to swap their squares.</span>
+          </button>
+          <button id="btn-reverse-undo" class="choice-card-btn">
+            <strong>Option B: Undo Your Last Chess Move</strong>
+            <span>Revert your own most recent chess move on the board.</span>
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- MODAL: PAWN PROMOTION -->
+    <div id="modal-promotion" class="modal hidden" role="dialog" aria-modal="true">
+      <div class="modal-card">
+        <h3>Pawn Promotion</h3>
+        <p>Promoted pawns become Power Pieces targeted by your Power Row Color!</p>
+        <div id="promotion-options" class="promo-grid"></div>
+      </div>
+    </div>
+
+    <!-- MODAL: ABORT CONFIRMATION -->
+    <div id="modal-abort" class="modal hidden" role="dialog" aria-modal="true">
+      <div class="modal-card">
+        <h3>Abort / End Match?</h3>
+        <p>Forfeiting will end the active match immediately and return both players to the Main Menu.</p>
+        <div class="modal-actions">
+          <button id="btn-abort-cancel" class="btn btn-ghost">Keep Playing</button>
+          <button id="btn-abort-confirm" class="btn btn-danger">Confirm Abort</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- MODAL: SETTINGS -->
+    <div id="modal-settings" class="modal hidden" role="dialog" aria-modal="true">
+      <div class="modal-card">
+        <div class="modal-header-row">
+          <h3>Settings</h3>
+          <button id="btn-settings-close" class="btn btn-ghost btn-xs">✕</button>
+        </div>
+        <div class="settings-list">
+          <label class="setting-item">
+            <div>
+              <strong>Sound Effects</strong>
+              <span>Synthesized card, piece & alert audio</span>
+            </div>
+            <input id="set-sound" type="checkbox" checked />
+          </label>
+          <label class="setting-item">
+            <div>
+              <strong>Flip Board for Guest</strong>
+              <span>Put Guest pieces at bottom when playing as Guest</span>
+            </div>
+            <input id="set-flip-guest" type="checkbox" />
+          </label>
+          <label class="setting-item">
+            <div>
+              <strong>Colorblind Zone Badges</strong>
+              <span>Show PWR / PWN & color letters on ranks and cards</span>
+            </div>
+            <input id="set-colorblind" type="checkbox" />
+          </label>
+        </div>
+        <div class="modal-actions">
+          <button id="btn-settings-done" class="btn btn-primary">Done</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- MODAL: GAME OVER -->
+    <div id="modal-gameover" class="modal hidden" role="dialog" aria-modal="true">
+      <div class="modal-card modal-gameover-card">
+        <div id="gameover-badge" class="gameover-badge">VICTORY</div>
+        <h2 id="gameover-title">Host Wins!</h2>
+        <p id="gameover-subtitle">Opponent's King was captured.</p>
+
+        <div id="gameover-stats" class="gameover-stats"></div>
+
+        <div class="modal-actions">
+          <button id="btn-gameover-rematch" class="btn btn-primary">Play Again</button>
+          <button id="btn-gameover-menu" class="btn btn-ghost">Main Menu</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="/js/app.js"></script>
+</body>
+</html>
