@@ -5,7 +5,7 @@ import {
   applyChessMove,
   swapOpponentPieces,
   SIDES,
-} from '/shared/chessEngine.js';
+} from '../shared/chessEngine.js';
 import { sound } from './sound.js';
 
 export class TutorialController {

@@ -1,4 +1,5 @@
 import http from 'node:http';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
@@ -8,14 +9,44 @@ import { GameManager } from './gameManager.js';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const ROOT_DIR = path.resolve(__dirname, '..');
+const PORT = Number(process.env.PORT || 3000);
+
+function getLanUrls(port) {
+  const ifaces = os.networkInterfaces();
+  const ips = [];
+  for (const name of Object.keys(ifaces)) {
+    for (const addr of ifaces[name] || []) {
+      if (addr.family === 'IPv4' && !addr.internal) {
+        ips.push(addr.address);
+      }
+    }
+  }
+  return {
+    port,
+    ips,
+    primaryIp: ips[0] || null,
+    urls: ips.map((ip) => `http://${ip}:${port}`),
+  };
+}
 
 const app = express();
 app.use(express.json());
+app.use((req, res, next) => {
+  res.setHeader('Access-Control-Allow-Origin', '*');
+  res.setHeader('Access-Control-Allow-Methods', 'GET,POST,OPTIONS');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+  if (req.method === 'OPTIONS') return res.sendStatus(204);
+  next();
+});
 app.use(express.static(path.join(ROOT_DIR, 'public')));
 app.use('/shared', express.static(path.join(ROOT_DIR, 'shared')));
 
 app.get('/api/health', (_req, res) => {
-  res.json({ ok: true, rooms: gameManager.rooms.size });
+  res.json({ ok: true, rooms: gameManager.rooms.size, app: 'cheno' });
+});
+
+app.get('/api/lan-info', (_req, res) => {
+  res.json(getLanUrls(PORT));
 });
 
 const server = http.createServer(app);
@@ -288,7 +319,10 @@ setInterval(() => {
   }
 }, HEARTBEAT_INTERVAL_MS);
 
-const PORT = Number(process.env.PORT || 3000);
-server.listen(PORT, () => {
+server.listen(PORT, '0.0.0.0', () => {
+  const lan = getLanUrls(PORT);
   console.log(`CHENO server running at http://localhost:${PORT}`);
+  if (lan.urls.length > 0) {
+    console.log(`Same-WiFi URL(s): ${lan.urls.join(', ')}`);
+  }
 });

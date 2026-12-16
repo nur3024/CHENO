@@ -185,15 +185,61 @@ test('Action cards: Skip, Reverse (Swap & Undo), Draw 2, Draw 4 (2 different pie
   assert.equal(room.turnSide, SIDES.HOST);
 });
 
-test('Mid-game deck reshuffle triggers pause and restores cards back into hand', async () => {
+test('Batch-of-5 depletion shrinks hand 5->4->3->2->1->0 and only then deals next batch of 5', () => {
+  const gm = new GameManager({ reshuffleDurationMs: 0, dealDurationMs: 0 });
+  const { room } = gm.createRoom('Alice');
+  gm.joinRoom(room.code, 'Bob');
+
+  assert.equal(room.players.host.hand.length, 5);
+  assert.equal(room.players.guest.hand.length, 5);
+
+  // Give Host 5 skip cards so we can rapidly verify batch depletion 5->4->3->2->1->next batch of 5
+  const skipHand = (prefix) => [0, 1, 2, 3, 4].map((i) => ({
+    id: `${prefix}-skip-${i}`,
+    kind: 'action',
+    action: 'skip',
+    color: prefix === 'h' ? 'blue' : 'green',
+    label: 'SKIP',
+  }));
+  room.players.host.hand = skipHand('h');
+  room.players.guest.hand = skipHand('g');
+
+  // Turn 1: Host plays card #1 -> hand shrinks to 4
+  gm.playCard(room, SIDES.HOST, 'h-skip-0');
+  assert.equal(room.players.host.hand.length, 4);
+  gm.playCard(room, SIDES.GUEST, 'g-skip-0');
+  assert.equal(room.players.guest.hand.length, 4);
+
+  // Play cards #2, #3, #4 -> hands shrink 3 -> 2 -> 1
+  gm.playCard(room, SIDES.HOST, 'h-skip-1');
+  assert.equal(room.players.host.hand.length, 3);
+  gm.playCard(room, SIDES.GUEST, 'g-skip-1');
+  gm.playCard(room, SIDES.HOST, 'h-skip-2');
+  assert.equal(room.players.host.hand.length, 2);
+  gm.playCard(room, SIDES.GUEST, 'g-skip-2');
+  gm.playCard(room, SIDES.HOST, 'h-skip-3');
+  assert.equal(room.players.host.hand.length, 1);
+  gm.playCard(room, SIDES.GUEST, 'g-skip-3');
+  assert.equal(room.players.guest.hand.length, 1);
+
+  // Playing last (5th) card hits 0 -> immediately deals next batch of 5 from Host's drawPile
+  const drawBefore = room.players.host.drawPile.length;
+  gm.playCard(room, SIDES.HOST, 'h-skip-4');
+  assert.equal(room.players.host.hand.length, 5);
+  assert.equal(room.players.host.drawPile.length, drawBefore - 5);
+  // Guest's hand was NOT affected (still 1 card left in batch)
+  assert.equal(room.players.guest.hand.length, 1);
+});
+
+test('Mid-game deck reshuffle triggers pause when batch hits 0 and restores cards back into hand', async () => {
   const gm = new GameManager({ reshuffleDurationMs: 40, dealDurationMs: 20 });
   const { room } = gm.createRoom('Alice');
   gm.joinRoom(room.code, 'Bob');
 
-  // Empty Host's drawPile and put 6 valid cards into discardPile
+  // Empty Host's drawPile, put 6 valid cards into discardPile, leave 1 card in hand
   room.players.host.discardPile = room.players.host.drawPile.splice(0, 6);
   room.players.host.drawPile = [];
-  room.players.host.hand[0] = { id: 'h-num', kind: 'number', color: 'yellow', value: 5, label: '5' };
+  room.players.host.hand = [{ id: 'h-num', kind: 'number', color: 'yellow', value: 5, label: '5' }];
 
   gm.playCard(room, SIDES.HOST, 'h-num');
   assert.equal(room.phase, 'RESHUFFLE');

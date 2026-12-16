@@ -2,9 +2,17 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="CHENO" />
+  <meta name="theme-color" content="#070b14" />
   <title>CHENO — Chess × UNO Hybrid</title>
-  <link rel="stylesheet" href="/css/styles.css" />
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="apple-touch-icon" sizes="192x192" href="./icons/apple-touch-icon.png" />
+  <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png" />
+  <link rel="stylesheet" href="./css/styles.css" />
 </head>
 <body>
   <div id="app" class="app-root">
@@ -31,11 +39,14 @@
           <button id="btn-menu-play" class="btn btn-primary btn-lg">
             <span>⚔️</span> Play with Friend
           </button>
+          <button id="btn-menu-computer" class="btn btn-accent btn-lg">
+            <span>🤖</span> Play vs Computer
+          </button>
           <button id="btn-menu-tutorial" class="btn btn-secondary btn-lg">
             <span>✨</span> Interactive How to Play
           </button>
           <button id="btn-menu-settings" class="btn btn-ghost btn-lg">
-            <span>⚙️</span> Settings
+            <span>☰</span> Settings
           </button>
         </div>
       </div>
@@ -53,6 +64,18 @@
         <div class="lobby-name-row">
           <label for="input-player-name">Your Display Name</label>
           <input id="input-player-name" type="text" maxlength="20" placeholder="Enter your name" value="Player" />
+        </div>
+
+        <div class="lobby-lan-bar">
+          <div class="lobby-lan-info">
+            <span class="lan-label">Same-WiFi Server:</span>
+            <span id="lan-url-display" class="lan-url">Detecting...</span>
+            <button id="btn-copy-lan" type="button" class="btn btn-ghost btn-xs">Copy</button>
+          </div>
+          <div class="lobby-lan-connect">
+            <input id="input-server-url" type="text" placeholder="Host WiFi IP (e.g. 192.168.1.42:3000)" autocomplete="off" />
+            <button id="btn-connect-server" type="button" class="btn btn-secondary btn-xs">Connect</button>
+          </div>
         </div>
 
         <div id="lobby-choice-grid" class="lobby-grid">
@@ -124,76 +147,108 @@
       </div>
     </section>
 
-    <!-- ACTIVE GAMEPLAY SCREEN (15% Top / 60% Middle / 25% Bottom) -->
+    <!-- ACTIVE GAMEPLAY SCREEN -->
     <section id="screen-game" class="screen screen-game">
-      <!-- TOP 15%: Opponent Status, Capture Rack, Opponent Hand (5 cards face down) -->
-      <header class="zone-top">
-        <div class="player-meta opponent-meta">
-          <div class="player-identity">
-            <span id="opp-heartbeat-dot" class="hb-dot online" title="2s Heartbeat"></span>
-            <div>
-              <div class="player-name-row">
-                <span id="opp-name" class="player-name">Opponent</span>
-                <span id="opp-side-badge" class="side-badge">Guest</span>
-              </div>
-              <div id="opp-deck-info" class="deck-sub">Deck: 18 · Used: 0</div>
-            </div>
-          </div>
-          <div id="opp-captures" class="capture-rack" title="Pieces captured by opponent"></div>
-        </div>
-
-        <div id="opp-hand" class="opp-hand" aria-label="Opponent hand (face down)"></div>
-      </header>
-
-      <!-- MIDDLE 60%: Top-bar Abort/End Game + Dynamic 8x8 Chess Board -->
-      <main class="zone-middle">
-        <div class="board-topbar">
-          <div class="turn-pill-group">
-            <span id="game-room-badge" class="room-mini-badge">ROOM</span>
-            <span id="game-turn-badge" class="turn-badge">Turn 1</span>
-            <span id="game-phase-banner" class="phase-banner">Host Plays a Card</span>
-          </div>
-
-          <div class="topbar-controls">
-            <div id="active-card-chip" class="active-card-chip hidden"></div>
-            <button id="btn-game-settings" class="btn btn-ghost btn-xs" title="Settings">⚙️</button>
-            <button id="btn-abort-game" class="btn btn-danger btn-xs">Abort / End Game</button>
-          </div>
-        </div>
-
-        <div class="board-stage">
-          <div id="chess-board-wrap" class="chess-board-wrap">
-            <div id="chess-board" class="chess-board" role="grid" aria-label="CHENO 8x8 Chess Board"></div>
-          </div>
-        </div>
-      </main>
-
-      <!-- BOTTOM 25%: Local Player Status, Interactive Action Feed, and 5-Card Playable Hand -->
-      <footer class="zone-bottom">
-        <div class="bottom-left-col">
+      <!-- TOP BAR: Top-left Room Code + Local Player info; Top-right Abort + History + Hamburger Settings -->
+      <header class="game-header">
+        <div class="header-left">
+          <div id="game-room-badge" class="room-code-top">ROOM ------</div>
           <div class="player-meta local-meta">
             <div class="player-identity">
-              <span id="local-side-dot" class="side-dot"></span>
+              <span id="local-side-dot" class="side-dot host"></span>
               <div>
                 <div class="player-name-row">
                   <span id="local-name" class="player-name">You</span>
-                  <span id="local-side-badge" class="side-badge">Host</span>
+                  <span id="local-side-badge" class="side-badge host">Host</span>
                 </div>
                 <div id="local-deck-info" class="deck-sub">Deck: 18 · Used: 0</div>
               </div>
             </div>
             <div id="local-captures" class="capture-rack" title="Pieces you captured"></div>
           </div>
-
-          <div id="action-feed" class="action-feed" aria-live="polite"></div>
         </div>
 
-        <div class="bottom-hand-col">
-          <div id="hand-prompt" class="hand-prompt">Your 5-Card Hand</div>
+        <div class="header-center">
+          <span id="game-turn-badge" class="turn-badge">Turn 1</span>
+          <span id="game-phase-banner" class="phase-banner">Host Plays a Card</span>
+          <div id="active-card-chip" class="active-card-chip hidden"></div>
+        </div>
+
+        <div class="header-right">
+          <button id="btn-abort-game" class="btn btn-danger btn-xs">Abort / End Game</button>
+          <button id="btn-history" class="icon-nav-btn" title="Match History" aria-label="Match History">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
+              <path d="M3 3v5h5" />
+              <path d="M12 7v5l3.2 1.8" />
+            </svg>
+          </button>
+          <div class="settings-menu-anchor">
+            <button id="btn-game-menu" class="icon-nav-btn" title="Settings Menu" aria-label="Settings Menu" aria-expanded="false">
+              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true">
+                <line x1="4" y1="6" x2="20" y2="6" />
+                <line x1="4" y1="12" x2="20" y2="12" />
+                <line x1="4" y1="18" x2="20" y2="18" />
+              </svg>
+            </button>
+            <div id="settings-drawer" class="settings-drawer hidden" role="menu">
+              <div class="drawer-title">Settings</div>
+              <label class="drawer-item">
+                <span>Theme</span>
+                <button id="btn-theme-toggle" type="button" class="toggle-pill">Dark Mode</button>
+              </label>
+              <label class="drawer-item">
+                <span>Sound Effects</span>
+                <input id="drawer-sound-toggle" type="checkbox" checked />
+              </label>
+            </div>
+          </div>
+        </div>
+      </header>
+
+      <!-- MAIN ARENA: Maximized Chessboard + Responsive Card Hand (Right vertical stack on desktop, bottom bar on mobile) -->
+      <main class="game-arena">
+        <div class="board-stage">
+          <div id="chess-board-wrap" class="chess-board-wrap">
+            <div id="chess-board" class="chess-board" role="grid" aria-label="CHENO 8x8 Chess Board"></div>
+          </div>
+        </div>
+
+        <aside id="hand-panel" class="hand-panel" aria-label="Your playable cards">
+          <div id="hand-prompt" class="hand-prompt">Tap a card to dictate your opponent's move!</div>
           <div id="local-hand" class="local-hand"></div>
+        </aside>
+      </main>
+
+      <!-- BOTTOM BAR: Opponent Info only (NO inline match log box) -->
+      <footer class="game-footer">
+        <div class="player-meta opponent-meta">
+          <div class="player-identity">
+            <span id="opp-heartbeat-dot" class="hb-dot online" title="2s Heartbeat"></span>
+            <div>
+              <div class="player-name-row">
+                <span id="opp-name" class="player-name">Opponent</span>
+                <span id="opp-side-badge" class="side-badge guest">Guest</span>
+              </div>
+              <div id="opp-deck-info" class="deck-sub">Deck: 18 · Used: 0</div>
+            </div>
+          </div>
+          <div id="opp-captures" class="capture-rack" title="Pieces captured by opponent"></div>
         </div>
+        <div id="opp-hand-count-pill" class="opp-hand-count-pill">Hand: 5</div>
       </footer>
     </section>
+
+    <!-- FLOATING MODAL: MATCH HISTORY (~40% viewport) -->
+    <div id="modal-history" class="history-modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Match History">
+      <div class="history-modal-card">
+        <div class="history-modal-header">
+          <h3>Match History</h3>
+          <button id="btn-history-close" class="history-close-x" title="Close History" aria-label="Close History">✕</button>
+        </div>
+        <div id="history-feed" class="history-feed" aria-live="polite"></div>
+      </div>
+    </div>
 
     <!-- OVERLAY: FULLSCREEN ANIMATED DECK RESHUFFLE SEQUENCE -->
     <div id="overlay-reshuffle" class="overlay overlay-reshuffle hidden" role="dialog" aria-modal="true">
@@ -261,7 +316,7 @@
       </div>
     </div>
 
-    <!-- MODAL: SETTINGS -->
+    <!-- MODAL: SETTINGS (from Main Menu only 2 controls: Theme + Sound Effects) -->
     <div id="modal-settings" class="modal hidden" role="dialog" aria-modal="true">
       <div class="modal-card">
         <div class="modal-header-row">
@@ -269,30 +324,60 @@
           <button id="btn-settings-close" class="btn btn-ghost btn-xs">✕</button>
         </div>
         <div class="settings-list">
+          <div class="setting-item">
+            <div>
+              <strong>Theme</strong>
+              <span>Switch between Light Mode and Dark Mode</span>
+            </div>
+            <button id="btn-modal-theme-toggle" type="button" class="toggle-pill">Dark Mode</button>
+          </div>
           <label class="setting-item">
             <div>
               <strong>Sound Effects</strong>
-              <span>Synthesized card, piece & alert audio</span>
+              <span>Turn synthesized game audio On / Off</span>
             </div>
             <input id="set-sound" type="checkbox" checked />
-          </label>
-          <label class="setting-item">
-            <div>
-              <strong>Flip Board for Guest</strong>
-              <span>Put Guest pieces at bottom when playing as Guest</span>
-            </div>
-            <input id="set-flip-guest" type="checkbox" />
-          </label>
-          <label class="setting-item">
-            <div>
-              <strong>Colorblind Zone Badges</strong>
-              <span>Show PWR / PWN & color letters on ranks and cards</span>
-            </div>
-            <input id="set-colorblind" type="checkbox" />
           </label>
         </div>
         <div class="modal-actions">
           <button id="btn-settings-done" class="btn btn-primary">Done</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- MODAL: PLAY VS COMPUTER SETUP -->
+    <div id="modal-bot" class="modal hidden" role="dialog" aria-modal="true" aria-label="Play vs Computer Setup">
+      <div class="modal-card">
+        <div class="modal-header-row">
+          <h3>Play vs Computer</h3>
+          <button id="btn-bot-close" class="btn btn-ghost btn-xs">✕</button>
+        </div>
+        <p>Select the Computer's difficulty level and which side you want to play.</p>
+        <div id="bot-difficulty-grid" class="bot-diff-grid">
+          <button type="button" class="diff-card" data-diff="easy">
+            <strong>Easy</strong>
+            <span>Casual play · random moves</span>
+          </button>
+          <button type="button" class="diff-card selected" data-diff="medium">
+            <strong>Medium</strong>
+            <span>Balanced · smart captures</span>
+          </button>
+          <button type="button" class="diff-card" data-diff="hard">
+            <strong>Hard</strong>
+            <span>Strategic · threat aware</span>
+          </button>
+          <button type="button" class="diff-card" data-diff="master">
+            <strong>Master</strong>
+            <span>Ruthless · King hunting AI</span>
+          </button>
+        </div>
+        <div class="bot-side-row">
+          <button type="button" class="btn btn-sm side-pick selected" data-side="host">Play as White (Host)</button>
+          <button type="button" class="btn btn-sm side-pick" data-side="guest">Play as Black (Guest)</button>
+        </div>
+        <div class="modal-actions">
+          <button id="btn-bot-cancel" class="btn btn-ghost">Cancel</button>
+          <button id="btn-bot-start" class="btn btn-primary">Start Match</button>
         </div>
       </div>
     </div>
@@ -314,6 +399,6 @@
     </div>
   </div>
 
-  <script type="module" src="/js/app.js"></script>
+  <script type="module" src="./js/app.js"></script>
 </body>
 </html>

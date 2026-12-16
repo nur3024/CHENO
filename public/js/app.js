@@ -2,13 +2,29 @@ import { renderPieceSvg } from './pieces.js';
 import { sound } from './sound.js';
 import { TutorialController } from './tutorial.js';
 import { LocalMatchController } from './localGame.js';
+import { BotMatchController } from './botGame.js';
 import {
   SIDES,
   COLOR_META,
   TARGET_COLORS_BY_DEFENDER,
   PIECE_VALUES,
   opponentOf,
-} from '/shared/chessEngine.js';
+} from '../shared/chessEngine.js';
+
+function normalizeServerInput(raw) {
+  let clean = String(raw || '').trim().replace(/\/+$/, '');
+  if (!clean) return '';
+  if (!/^https?:\/\//i.test(clean)) {
+    clean = `http://${clean}`;
+  }
+  try {
+    const u = new URL(clean);
+    if (!u.port) u.port = '3000';
+    return u.origin;
+  } catch {
+    return '';
+  }
+}
 
 class ChenoApp {
   constructor() {
@@ -28,31 +44,77 @@ class ChenoApp {
     this.reshuffleAnimTimer = null;
     this.activeReshuffleKey = null;
 
+    // Only two settings: Theme (dark/light) & Sound Effects (on/off)
     this.settings = {
+      theme: 'dark',
       sound: true,
-      flipForGuest: false,
-      colorblind: false,
     };
     this.loadSettings();
 
+    this.wsReconnectTimer = null;
+    this.isFileOrigin = window.location.protocol === 'file:';
+    this.serverBaseUrl = this.resolveInitialServerUrl();
     this.tutorial = new TutorialController();
     this.bindElements();
+    this.syncSettingsUI();
     this.bindEvents();
+    this.fetchLanInfo();
     this.connectWebSocket();
     this.handleUrlRoomParam();
+  }
+
+  resolveInitialServerUrl() {
+    const saved = localStorage.getItem('cheno_server_url');
+    if (this.isFileOrigin) {
+      return saved ? normalizeServerInput(saved) : '';
+    }
+    return window.location.origin;
+  }
+
+  async fetchLanInfo() {
+    const target = this.serverBaseUrl;
+    if (!target) {
+      if (this.elLanUrlDisplay) this.elLanUrlDisplay.textContent = 'Enter Ubuntu WiFi IP below';
+      return;
+    }
+    try {
+      const res = await fetch(`${target}/api/lan-info`);
+      if (!res.ok) throw new Error('no lan info');
+      const data = await res.json();
+      const url = data.urls?.[0] || target;
+      if (this.elLanUrlDisplay) this.elLanUrlDisplay.textContent = url;
+    } catch {
+      if (this.elLanUrlDisplay) this.elLanUrlDisplay.textContent = target;
+    }
   }
 
   loadSettings() {
     try {
       const saved = JSON.parse(localStorage.getItem('cheno_settings') || '{}');
-      Object.assign(this.settings, saved);
+      if (saved.theme === 'light' || saved.theme === 'dark') {
+        this.settings.theme = saved.theme;
+      }
+      if (typeof saved.sound === 'boolean') {
+        this.settings.sound = saved.sound;
+      }
     } catch {}
+    document.body.dataset.theme = this.settings.theme;
     sound.setEnabled(this.settings.sound);
   }
 
   saveSettings() {
     localStorage.setItem('cheno_settings', JSON.stringify(this.settings));
+    document.body.dataset.theme = this.settings.theme;
     sound.setEnabled(this.settings.sound);
+    this.syncSettingsUI();
+  }
+
+  syncSettingsUI() {
+    const themeLabel = this.settings.theme === 'light' ? 'Light Mode' : 'Dark Mode';
+    if (this.elBtnThemeToggle) this.elBtnThemeToggle.textContent = themeLabel;
+    if (this.elBtnModalThemeToggle) this.elBtnModalThemeToggle.textContent = themeLabel;
+    if (this.elDrawerSoundToggle) this.elDrawerSoundToggle.checked = this.settings.sound;
+    if (this.elModalSoundToggle) this.elModalSoundToggle.checked = this.settings.sound;
   }
 
   bindElements() {
@@ -67,35 +129,59 @@ class ChenoApp {
     this.elWsPill = document.getElementById('lobby-ws-pill');
     this.elInputName = document.getElementById('input-player-name');
     this.elInputCode = document.getElementById('input-room-code');
+    this.elLanUrlDisplay = document.getElementById('lan-url-display');
+    this.elInputServerUrl = document.getElementById('input-server-url');
+    this.elBtnCopyLan = document.getElementById('btn-copy-lan');
+    this.elBtnConnectServer = document.getElementById('btn-connect-server');
     this.elLobbyChoice = document.getElementById('lobby-choice-grid');
     this.elLobbyWaiting = document.getElementById('lobby-waiting-box');
     this.elWaitingCode = document.getElementById('waiting-room-code');
     this.elWaitingStatus = document.getElementById('waiting-status-text');
 
-    // Game HUD
-    this.elOppHbDot = document.getElementById('opp-heartbeat-dot');
-    this.elOppName = document.getElementById('opp-name');
-    this.elOppSideBadge = document.getElementById('opp-side-badge');
-    this.elOppDeckInfo = document.getElementById('opp-deck-info');
-    this.elOppCaptures = document.getElementById('opp-captures');
-    this.elOppHand = document.getElementById('opp-hand');
-
+    // Top-left: Room Code + Local Player info
     this.elGameRoomBadge = document.getElementById('game-room-badge');
-    this.elGameTurnBadge = document.getElementById('game-turn-badge');
-    this.elPhaseBanner = document.getElementById('game-phase-banner');
-    this.elActiveCardChip = document.getElementById('active-card-chip');
-    this.elBoard = document.getElementById('chess-board');
-
     this.elLocalSideDot = document.getElementById('local-side-dot');
     this.elLocalName = document.getElementById('local-name');
     this.elLocalSideBadge = document.getElementById('local-side-badge');
     this.elLocalDeckInfo = document.getElementById('local-deck-info');
     this.elLocalCaptures = document.getElementById('local-captures');
-    this.elActionFeed = document.getElementById('action-feed');
+
+    // Top-center status
+    this.elGameTurnBadge = document.getElementById('game-turn-badge');
+    this.elPhaseBanner = document.getElementById('game-phase-banner');
+    this.elActiveCardChip = document.getElementById('active-card-chip');
+
+    // Top-right nav & hamburger settings drawer
+    this.elBtnHistory = document.getElementById('btn-history');
+    this.elBtnGameMenu = document.getElementById('btn-game-menu');
+    this.elSettingsDrawer = document.getElementById('settings-drawer');
+    this.elBtnThemeToggle = document.getElementById('btn-theme-toggle');
+    this.elDrawerSoundToggle = document.getElementById('drawer-sound-toggle');
+
+    // Board & Hand
+    this.elBoard = document.getElementById('chess-board');
     this.elHandPrompt = document.getElementById('hand-prompt');
     this.elLocalHand = document.getElementById('local-hand');
 
-    // Modals & Overlays
+    // Bottom-left: Opponent info (no inline log box)
+    this.elOppHbDot = document.getElementById('opp-heartbeat-dot');
+    this.elOppName = document.getElementById('opp-name');
+    this.elOppSideBadge = document.getElementById('opp-side-badge');
+    this.elOppDeckInfo = document.getElementById('opp-deck-info');
+    this.elOppCaptures = document.getElementById('opp-captures');
+    this.elOppHandCountPill = document.getElementById('opp-hand-count-pill');
+
+    // History floating modal
+    this.elModalHistory = document.getElementById('modal-history');
+    this.elBtnHistoryClose = document.getElementById('btn-history-close');
+    this.elHistoryFeed = document.getElementById('history-feed');
+
+    // Main Menu Settings modal controls
+    this.elModalSettings = document.getElementById('modal-settings');
+    this.elBtnModalThemeToggle = document.getElementById('btn-modal-theme-toggle');
+    this.elModalSoundToggle = document.getElementById('set-sound');
+
+    // Other Modals & Overlays
     this.elOverlayReshuffle = document.getElementById('overlay-reshuffle');
     this.elReshuffleStage = document.getElementById('reshuffle-cards-stage');
     this.elReshuffleTitle = document.getElementById('reshuffle-title');
@@ -110,18 +196,48 @@ class ChenoApp {
     this.elModalPromo = document.getElementById('modal-promotion');
     this.elPromoOptions = document.getElementById('promotion-options');
     this.elModalAbort = document.getElementById('modal-abort');
-    this.elModalSettings = document.getElementById('modal-settings');
+    this.selectedBotDifficulty = 'medium';
+    this.selectedBotSide = SIDES.HOST;
+    this.elModalBot = document.getElementById('modal-bot');
     this.elModalGameOver = document.getElementById('modal-gameover');
   }
 
   bindEvents() {
     // Menu
     document.getElementById('btn-menu-play').onclick = () => this.showScreen('lobby');
+    document.getElementById('btn-menu-computer').onclick = () => {
+      this.elModalBot.classList.remove('hidden');
+    };
     document.getElementById('btn-menu-tutorial').onclick = () => {
       this.tutorial.start();
       this.showScreen('tutorial');
     };
-    document.getElementById('btn-menu-settings').onclick = () => this.openSettings();
+    document.getElementById('btn-menu-settings').onclick = () => this.openSettingsModal();
+
+    // Bot setup modal
+    const closeBotModal = () => this.elModalBot.classList.add('hidden');
+    document.getElementById('btn-bot-close').onclick = closeBotModal;
+    document.getElementById('btn-bot-cancel').onclick = closeBotModal;
+    document.querySelectorAll('#bot-difficulty-grid .diff-card').forEach((btn) => {
+      btn.onclick = () => {
+        this.selectedBotDifficulty = btn.dataset.diff || 'medium';
+        document.querySelectorAll('#bot-difficulty-grid .diff-card').forEach((b) => {
+          b.classList.toggle('selected', b === btn);
+        });
+      };
+    });
+    document.querySelectorAll('.bot-side-row .side-pick').forEach((btn) => {
+      btn.onclick = () => {
+        this.selectedBotSide = btn.dataset.side === 'guest' ? SIDES.GUEST : SIDES.HOST;
+        document.querySelectorAll('.bot-side-row .side-pick').forEach((b) => {
+          b.classList.toggle('selected', b === btn);
+        });
+      };
+    });
+    document.getElementById('btn-bot-start').onclick = () => {
+      closeBotModal();
+      this.startBotMatch(this.selectedBotDifficulty, this.selectedBotSide);
+    };
 
     // Lobby
     document.getElementById('btn-lobby-back').onclick = () => {
@@ -149,6 +265,39 @@ class ChenoApp {
       if (e.key === 'Enter') document.getElementById('btn-join-room').click();
     });
 
+    if (this.elInputServerUrl && this.serverBaseUrl && this.isFileOrigin) {
+      this.elInputServerUrl.value = this.serverBaseUrl.replace(/^https?:\/\//i, '');
+    }
+
+    if (this.elBtnCopyLan) {
+      this.elBtnCopyLan.onclick = () => {
+        const val = this.elLanUrlDisplay?.textContent?.trim();
+        if (val && val.startsWith('http')) {
+          navigator.clipboard?.writeText(val);
+          this.toast(`Copied WiFi URL: ${val}`);
+        }
+      };
+    }
+
+    if (this.elBtnConnectServer) {
+      const doConnect = () => {
+        const normalized = normalizeServerInput(this.elInputServerUrl.value);
+        if (!normalized) {
+          this.toast('Enter a valid IP/URL, e.g. 192.168.1.42:3000', true);
+          return;
+        }
+        this.serverBaseUrl = normalized;
+        localStorage.setItem('cheno_server_url', normalized);
+        this.toast(`Connecting to ${normalized}...`);
+        this.fetchLanInfo();
+        this.connectWebSocket();
+      };
+      this.elBtnConnectServer.onclick = doConnect;
+      this.elInputServerUrl?.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') doConnect();
+      });
+    }
+
     document.getElementById('btn-copy-code').onclick = () => {
       if (this.roomCode) {
         navigator.clipboard?.writeText(this.roomCode);
@@ -173,9 +322,49 @@ class ChenoApp {
       this.startLocalMatch();
     };
 
-    // Active Game Controls
-    document.getElementById('btn-game-settings').onclick = () => this.openSettings();
+    // Top-right History floating modal
+    this.elBtnHistory.onclick = () => {
+      this.closeSettingsDrawer();
+      this.elModalHistory.classList.remove('hidden');
+    };
+    this.elBtnHistoryClose.onclick = () => {
+      this.elModalHistory.classList.add('hidden');
+    };
+    this.elModalHistory.addEventListener('click', (e) => {
+      if (e.target === this.elModalHistory) {
+        this.elModalHistory.classList.add('hidden');
+      }
+    });
+
+    // Top-right Hamburger Settings Drawer
+    this.elBtnGameMenu.onclick = (e) => {
+      e.stopPropagation();
+      const willOpen = this.elSettingsDrawer.classList.contains('hidden');
+      this.elSettingsDrawer.classList.toggle('hidden', !willOpen);
+      this.elBtnGameMenu.setAttribute('aria-expanded', String(willOpen));
+    };
+    this.elSettingsDrawer.addEventListener('click', (e) => e.stopPropagation());
+    document.addEventListener('click', () => this.closeSettingsDrawer());
+
+    const toggleTheme = () => {
+      this.settings.theme = this.settings.theme === 'dark' ? 'light' : 'dark';
+      this.saveSettings();
+    };
+    this.elBtnThemeToggle.onclick = toggleTheme;
+    this.elBtnModalThemeToggle.onclick = toggleTheme;
+
+    this.elDrawerSoundToggle.onchange = (e) => {
+      this.settings.sound = e.target.checked;
+      this.saveSettings();
+    };
+    this.elModalSoundToggle.onchange = (e) => {
+      this.settings.sound = e.target.checked;
+      this.saveSettings();
+    };
+
+    // Abort controls
     document.getElementById('btn-abort-game').onclick = () => {
+      this.closeSettingsDrawer();
       this.elModalAbort.classList.remove('hidden');
     };
     document.getElementById('btn-abort-cancel').onclick = () => {
@@ -204,25 +393,10 @@ class ChenoApp {
       else this.sendWs({ type: 'CHOOSE_REVERSE_OPTION', option: 'undo' });
     };
 
-    // Settings modal
-    const closeSettings = () => this.elModalSettings.classList.add('hidden');
-    document.getElementById('btn-settings-close').onclick = closeSettings;
-    document.getElementById('btn-settings-done').onclick = closeSettings;
-
-    document.getElementById('set-sound').onchange = (e) => {
-      this.settings.sound = e.target.checked;
-      this.saveSettings();
-    };
-    document.getElementById('set-flip-guest').onchange = (e) => {
-      this.settings.flipForGuest = e.target.checked;
-      this.saveSettings();
-      if (this.gameState) this.renderGame();
-    };
-    document.getElementById('set-colorblind').onchange = (e) => {
-      this.settings.colorblind = e.target.checked;
-      this.saveSettings();
-      if (this.gameState) this.renderGame();
-    };
+    // Main Menu Settings modal close
+    const closeSettingsModal = () => this.elModalSettings.classList.add('hidden');
+    document.getElementById('btn-settings-close').onclick = closeSettingsModal;
+    document.getElementById('btn-settings-done').onclick = closeSettingsModal;
 
     // Game Over modal
     document.getElementById('btn-gameover-rematch').onclick = () => {
@@ -231,8 +405,9 @@ class ChenoApp {
         this.localController.reset();
       } else {
         this.sendWs({ type: 'REQUEST_REMATCH' });
-        document.getElementById('btn-gameover-rematch').textContent = 'Waiting for Opponent...';
-        document.getElementById('btn-gameover-rematch').disabled = true;
+        const rematchBtn = document.getElementById('btn-gameover-rematch');
+        rematchBtn.textContent = 'Waiting for Opponent...';
+        rematchBtn.disabled = true;
       }
     };
     document.getElementById('btn-gameover-menu').onclick = () => {
@@ -247,10 +422,13 @@ class ChenoApp {
     };
   }
 
-  openSettings() {
-    document.getElementById('set-sound').checked = this.settings.sound;
-    document.getElementById('set-flip-guest').checked = this.settings.flipForGuest;
-    document.getElementById('set-colorblind').checked = this.settings.colorblind;
+  closeSettingsDrawer() {
+    this.elSettingsDrawer?.classList.add('hidden');
+    this.elBtnGameMenu?.setAttribute('aria-expanded', 'false');
+  }
+
+  openSettingsModal() {
+    this.syncSettingsUI();
     this.elModalSettings.classList.remove('hidden');
   }
 
@@ -278,15 +456,44 @@ class ChenoApp {
   }
 
   connectWebSocket() {
-    const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    this.ws = new WebSocket(`${proto}//${window.location.host}`);
+    if (this.wsReconnectTimer) {
+      clearTimeout(this.wsReconnectTimer);
+      this.wsReconnectTimer = null;
+    }
+    if (this.ws) {
+      try {
+        this.ws.onclose = null;
+        this.ws.close();
+      } catch {}
+      this.ws = null;
+    }
+
+    if (!this.serverBaseUrl) {
+      this.wsConnected = false;
+      this.elWsPill.textContent = 'Enter WiFi IP';
+      this.elWsPill.className = 'ws-pill offline';
+      return;
+    }
+
+    let wsUrl;
+    try {
+      const u = new URL(this.serverBaseUrl);
+      const proto = u.protocol === 'https:' ? 'wss:' : 'ws:';
+      wsUrl = `${proto}//${u.host}`;
+    } catch {
+      this.elWsPill.textContent = 'Invalid URL';
+      this.elWsPill.className = 'ws-pill offline';
+      return;
+    }
+
+    this.ws = new WebSocket(wsUrl);
 
     this.ws.onopen = () => {
       this.wsConnected = true;
       this.elWsPill.textContent = 'Server Online';
       this.elWsPill.className = 'ws-pill online';
+      this.fetchLanInfo();
 
-      // Attempt session reconnect if page refreshed mid-match
       const savedSession = sessionStorage.getItem('cheno_session');
       if (savedSession && !this.localController) {
         try {
@@ -307,9 +514,9 @@ class ChenoApp {
 
     this.ws.onclose = () => {
       this.wsConnected = false;
-      this.elWsPill.textContent = 'Reconnecting...';
+      this.elWsPill.textContent = 'Offline / Retry';
       this.elWsPill.className = 'ws-pill offline';
-      setTimeout(() => this.connectWebSocket(), 2000);
+      this.wsReconnectTimer = setTimeout(() => this.connectWebSocket(), 2500);
     };
 
     this.ws.onmessage = (evt) => {
@@ -405,6 +612,17 @@ class ChenoApp {
     });
   }
 
+  startBotMatch(difficulty, humanSide) {
+    this.leaveRoom();
+    if (this.localController) this.localController.destroy();
+    this.localController = new BotMatchController(
+      (state) => {
+        this.applyState(state);
+      },
+      { difficulty, humanSide }
+    );
+  }
+
   applyState(state, eventName = null) {
     const prevPhase = this.gameState?.phase;
     this.gameState = state;
@@ -436,7 +654,9 @@ class ChenoApp {
     this.elModalPromo.classList.add('hidden');
     this.elModalAbort.classList.add('hidden');
     this.elModalGameOver.classList.add('hidden');
+    this.elModalHistory.classList.add('hidden');
     this.elOverlayReshuffle.classList.add('hidden');
+    this.closeSettingsDrawer();
   }
 
   renderGame(prevPhase = null) {
@@ -444,25 +664,17 @@ class ChenoApp {
     if (!s) return;
     const isMyTurn = s.turnSide === s.viewerSide;
 
-    // Top 15%: Opponent
-    const opp = s.opponent;
-    this.elOppName.textContent = opp?.name || 'Opponent';
-    this.elOppSideBadge.textContent = opp?.side === 'host' ? 'Host' : 'Guest';
-    this.elOppSideBadge.className = `side-badge ${opp?.side || 'guest'}`;
-    this.elOppHbDot.className = `hb-dot ${opp?.connected ? 'online' : 'offline'}`;
-    this.elOppDeckInfo.textContent = `Deck: ${opp?.drawPileCount ?? 0} · Used: ${opp?.discardPileCount ?? 0}`;
+    // Top-left: Room Code directly above Local Player details
+    this.elGameRoomBadge.textContent = s.isBot ? s.code : s.isLocal ? 'LOCAL 2P' : `ROOM ${s.code}`;
+    const me = s.viewer;
+    this.elLocalName.textContent = me?.name || 'You';
+    this.elLocalSideBadge.textContent = me?.side === 'host' ? 'Host (White)' : 'Guest (Black)';
+    this.elLocalSideBadge.className = `side-badge ${me?.side || 'host'}`;
+    this.elLocalSideDot.className = `side-dot ${me?.side || 'host'}`;
+    this.elLocalDeckInfo.textContent = `Deck: ${me?.drawPileCount ?? 0} · Used: ${me?.discardPileCount ?? 0}`;
+    this.renderCaptureRack(this.elLocalCaptures, s.capturedBy[me?.side || s.viewerSide]);
 
-    this.renderCaptureRack(this.elOppCaptures, s.capturedBy[opp?.side || opponentOf(s.viewerSide)]);
-    this.elOppHand.innerHTML = '';
-    for (let i = 0; i < (opp?.handCount || 0); i++) {
-      const back = document.createElement('div');
-      back.className = 'card-back';
-      back.textContent = 'CHENO';
-      this.elOppHand.appendChild(back);
-    }
-
-    // Middle 60% Topbar
-    this.elGameRoomBadge.textContent = s.isLocal ? 'LOCAL 2P' : `ROOM ${s.code}`;
+    // Top-center: Turn & Active Card status
     this.elGameTurnBadge.textContent = `Turn ${s.turnNumber}`;
     this.elPhaseBanner.textContent = this.getPhaseDescription(s);
     this.elPhaseBanner.className = `phase-banner ${isMyTurn ? '' : 'waiting'}`;
@@ -476,29 +688,27 @@ class ChenoApp {
       this.elActiveCardChip.classList.add('hidden');
     }
 
-    // Board
-    this.renderBoard();
+    // Bottom-left: Opponent details (NO inline log box, NO 5 face-down card backs)
+    const opp = s.opponent;
+    this.elOppName.textContent = opp?.name || 'Opponent';
+    this.elOppSideBadge.textContent = opp?.side === 'host' ? 'Host (White)' : 'Guest (Black)';
+    this.elOppSideBadge.className = `side-badge ${opp?.side || 'guest'}`;
+    this.elOppHbDot.className = `hb-dot ${opp?.connected ? 'online' : 'offline'}`;
+    this.elOppDeckInfo.textContent = `Deck: ${opp?.drawPileCount ?? 0} · Used: ${opp?.discardPileCount ?? 0}`;
+    this.elOppHandCountPill.textContent = `Hand: ${opp?.handCount ?? 0}`;
+    this.renderCaptureRack(this.elOppCaptures, s.capturedBy[opp?.side || opponentOf(s.viewerSide)]);
 
-    // Bottom 25%: Local Player
-    const me = s.viewer;
-    this.elLocalName.textContent = me?.name || 'You';
-    this.elLocalSideBadge.textContent = me?.side === 'host' ? 'Host (White)' : 'Guest (Black)';
-    this.elLocalSideBadge.className = `side-badge ${me?.side || 'host'}`;
-    this.elLocalSideDot.className = `side-dot ${me?.side || 'host'}`;
-    this.elLocalDeckInfo.textContent = `Deck: ${me?.drawPileCount ?? 0} · Used: ${me?.discardPileCount ?? 0}`;
-
-    this.renderCaptureRack(this.elLocalCaptures, s.capturedBy[me?.side || s.viewerSide]);
-
-    // Action Feed
-    this.elActionFeed.innerHTML = '';
-    for (const item of s.actionFeed.slice(0, 18)) {
+    // Match History Modal Feed
+    this.elHistoryFeed.innerHTML = '';
+    for (const item of s.actionFeed || []) {
       const div = document.createElement('div');
       div.className = `feed-item ${item.kind || ''}`;
       div.textContent = item.text;
-      this.elActionFeed.appendChild(div);
+      this.elHistoryFeed.appendChild(div);
     }
 
-    // Local 5-Card Hand
+    // Board & Hand
+    this.renderBoard();
     this.renderLocalHand();
 
     // Modals & Overlays
@@ -551,15 +761,27 @@ class ChenoApp {
 
   renderLocalHand() {
     const s = this.gameState;
+    const hand = s.viewer?.hand || [];
     const canPlayCard = s.phase === 'PLAY_CARD' && s.turnSide === s.viewerSide;
-    this.elHandPrompt.textContent = canPlayCard
-      ? 'Tap a card to dictate your opponent’s move!'
-      : s.phase === 'MOVE_PIECE' && s.turnSide === s.viewerSide
-      ? 'Complete your chess move on the board first'
-      : 'Your 5-Card Hand';
+
+    if (canPlayCard) {
+      this.elHandPrompt.textContent = `Tap a card to dictate your opponent's move! (${hand.length} left)`;
+    } else if (s.phase === 'MOVE_PIECE' && s.turnSide === s.viewerSide) {
+      this.elHandPrompt.textContent = `Move your piece first · ${hand.length} card${hand.length === 1 ? '' : 's'} left`;
+    } else {
+      this.elHandPrompt.textContent = `Batch Hand (${hand.length} card${hand.length === 1 ? '' : 's'} left)`;
+    }
 
     this.elLocalHand.innerHTML = '';
-    for (const card of s.viewer?.hand || []) {
+    if (hand.length === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'empty-hand-msg';
+      empty.textContent = 'Dealing next batch of 5...';
+      this.elLocalHand.appendChild(empty);
+      return;
+    }
+
+    for (const card of hand) {
       const el = document.createElement('button');
       el.type = 'button';
       el.className = `uno-card color-${card.color} ${canPlayCard ? 'playable' : 'disabled'}`;
@@ -575,14 +797,10 @@ class ChenoApp {
           ? 'PICK ROW'
           : 'ACTION';
 
-      const cbBadge = this.settings.colorblind && card.color !== 'wild'
-        ? ` [${card.color[0].toUpperCase()}]`
-        : '';
-
       el.innerHTML = `
         <span class="card-pip-tl">${pip}</span>
         <span class="card-center">${pip}</span>
-        <span class="card-sub">${subText}${cbBadge}</span>
+        <span class="card-sub">${subText}</span>
         <span class="card-pip-br">${pip}</span>
       `;
 
@@ -600,7 +818,8 @@ class ChenoApp {
     const s = this.gameState;
     this.elBoard.innerHTML = '';
 
-    const flip = this.settings.flipForGuest && s.viewerSide === SIDES.GUEST;
+    // PERMANENT & MANDATORY: Each player always sees their own pieces at the bottom!
+    const flip = s.viewerSide === SIDES.GUEST;
     const isMyMove = s.phase === 'MOVE_PIECE' && s.turnSide === s.viewerSide;
     const isMySwap = s.phase === 'AWAIT_REVERSE_SWAP' && s.turnSide === s.viewerSide;
     const oppSide = opponentOf(s.viewerSide);
@@ -611,7 +830,6 @@ class ChenoApp {
       ? targets.find((t) => t.row === this.selectedPieceSquare.row && t.col === this.selectedPieceSquare.col)
       : null;
 
-    // Auto-lock single target so valid destination squares appear immediately!
     const effectiveSelected =
       selectedTarget || (targets.length === 1 ? targets[0] : null);
     if (targets.length === 1 && !this.selectedPieceSquare) {
@@ -628,17 +846,15 @@ class ChenoApp {
         const sq = document.createElement('div');
         const isLight = (r + c) % 2 === 0;
         let zoneCls = '';
-        let zoneLabel = '';
         if (isLight) {
-          if (r === 7) { zoneCls = 'zone-green'; zoneLabel = 'G PWR'; }
-          else if (r === 6) { zoneCls = 'zone-red'; zoneLabel = 'R PWN'; }
-          else if (r === 1) { zoneCls = 'zone-yellow'; zoneLabel = 'Y PWN'; }
-          else if (r === 0) { zoneCls = 'zone-blue'; zoneLabel = 'B PWR'; }
+          if (r === 7) zoneCls = 'zone-green';
+          else if (r === 6) zoneCls = 'zone-red';
+          else if (r === 1) zoneCls = 'zone-yellow';
+          else if (r === 0) zoneCls = 'zone-blue';
         }
 
         sq.className = `sq ${isLight ? 'light' : 'dark'} ${zoneCls}`;
 
-        // Last board move/swap/undo highlight
         if (s.lastBoardHighlight?.squares?.some((p) => p.row === r && p.col === c)) {
           sq.classList.add('last-move');
         }
@@ -648,7 +864,6 @@ class ChenoApp {
           sq.classList.add('in-check');
         }
 
-        // Coord badges on bottom & left visual edges
         if (vr === 7) {
           const colNum = document.createElement('span');
           colNum.className = 'sq-coord-col';
@@ -661,14 +876,7 @@ class ChenoApp {
           rankNum.textContent = `${8 - r}`;
           sq.appendChild(rankNum);
         }
-        if (this.settings.colorblind && zoneLabel) {
-          const zTag = document.createElement('span');
-          zTag.className = 'sq-zone-tag';
-          zTag.textContent = zoneLabel;
-          sq.appendChild(zTag);
-        }
 
-        // Target piece lighting & animations
         const targetMatch = targets.find((t) => t.row === r && t.col === c);
         const isLocked =
           effectiveSelected && effectiveSelected.row === r && effectiveSelected.col === c;
@@ -677,20 +885,17 @@ class ChenoApp {
           sq.classList.add('target-locked', 'clickable');
         } else if (targetMatch) {
           if (this.selectedPieceSquare && multiTarget) {
-            // Once a pulsing piece is selected, others stop pulsing but remain clickable to switch
             sq.classList.add('clickable');
           } else {
             sq.classList.add(multiTarget ? 'target-pulse' : 'target-single', 'clickable');
           }
         }
 
-        // Reverse swap highlights
         const swapPicked = this.swapSelection.some((p) => p.row === r && p.col === c);
         if (isMySwap && piece && piece.side === oppSide) {
           sq.classList.add(swapPicked ? 'swap-picked' : 'swap-candidate', 'clickable');
         }
 
-        // Legal destinations
         const legalDest = legalDests.find((m) => m.toRow === r && m.toCol === c);
         if (legalDest) {
           sq.classList.add('clickable');
@@ -720,7 +925,6 @@ class ChenoApp {
     const s = this.gameState;
     if (!s || s.turnSide !== s.viewerSide) return;
 
-    // Reverse Option A: Swap 2 opponent pieces
     if (s.phase === 'AWAIT_REVERSE_SWAP') {
       const oppSide = opponentOf(s.viewerSide);
       if (!piece || piece.side !== oppSide) return;
@@ -746,7 +950,6 @@ class ChenoApp {
 
     if (s.phase !== 'MOVE_PIECE') return;
 
-    // Clicking a legal destination for the locked piece
     if (legalDest && effectiveSelected) {
       const from = { row: effectiveSelected.row, col: effectiveSelected.col };
       const to = { row: r, col: c };
@@ -758,7 +961,6 @@ class ChenoApp {
       return;
     }
 
-    // Clicking one of the targeted/pulsing pieces
     if (targetMatch) {
       sound.selectPiece();
       this.selectedPieceSquare = { row: r, col: c };
@@ -806,7 +1008,6 @@ class ChenoApp {
     const s = this.gameState;
     const isMe = s.turnSide === s.viewerSide;
 
-    // Wild modal
     if (s.phase === 'AWAIT_WILD_COLOR' && isMe) {
       this.renderWildModal();
       this.elModalWild.classList.remove('hidden');
@@ -814,7 +1015,6 @@ class ChenoApp {
       this.elModalWild.classList.add('hidden');
     }
 
-    // Reverse modal
     if (s.phase === 'AWAIT_REVERSE_CHOICE' && isMe) {
       const oppPieces = s.opponent?.pieceCount ?? 0;
       this.elBtnReverseSwap.disabled = oppPieces < 2;
@@ -824,7 +1024,6 @@ class ChenoApp {
       this.elModalReverse.classList.add('hidden');
     }
 
-    // Reshuffle fullscreen sequence (4-5s shuffle + 1s card distribution)
     if (s.phase === 'RESHUFFLE' && s.reshuffleInfo) {
       const key = `${s.reshuffleInfo.side}-${s.reshuffleInfo.startedAt}`;
       if (this.activeReshuffleKey !== key) {
@@ -841,7 +1040,6 @@ class ChenoApp {
       }
     }
 
-    // Game Over modal
     if (s.phase === 'GAME_OVER') {
       this.renderGameOverModal();
       this.elModalGameOver.classList.remove('hidden');
@@ -893,7 +1091,7 @@ class ChenoApp {
 
       if (elapsed >= info.shuffleDurationMs) {
         this.elReshuffleStage.className = 'reshuffle-cards-stage dealing';
-        this.elReshuffleSub.textContent = 'Dealing refreshed 5-card hand...';
+        this.elReshuffleSub.textContent = 'Dealing next batch of 5 cards...';
       }
       if (elapsed >= total) {
         clearInterval(this.reshuffleAnimTimer);
@@ -911,7 +1109,7 @@ class ChenoApp {
     const rematchBtn = document.getElementById('btn-gameover-rematch');
 
     const iWon = s.winner === s.viewerSide;
-    if (s.isLocal) {
+    if (s.isLocal && !s.isBot) {
       badge.textContent = 'MATCH COMPLETE';
       badge.className = 'gameover-badge';
       title.textContent = `${s.winner === 'host' ? 'Host (White)' : 'Guest (Black)'} Wins!`;

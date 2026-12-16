@@ -177,8 +177,11 @@ export class GameManager {
   }
 
   /**
-   * Ensures `side`'s hand contains only valid cards and fills up to HAND_SIZE.
-   * Returns true if a mid-game deck reshuffle break was triggered (async pause).
+   * Batch-of-5 card dealing mechanics:
+   * - Does NOT refill hand after each turn. Hand shrinks 5 -> 4 -> 3 -> 2 -> 1 -> 0.
+   * - Any currently held invalid card is swapped 1-for-1 to preserve batch size.
+   * - Only when hand hits 0 cards left does it deal the next batch of 5 from drawPile.
+   * - If drawPile cannot supply the next batch and discardPile has cards, triggers independent reshuffle.
    */
   refreshHandOrReshuffle(room, side, nextAction) {
     const player = room.players[side];
@@ -187,23 +190,39 @@ export class GameManager {
       return false;
     }
 
-    // 1. Validate existing hand: recycle any unplayable number card back into drawPile
-    const kept = [];
-    const recycled = [];
-    for (const card of player.hand) {
-      if (isCardValidToHold(room.chess, side, card)) {
-        kept.push(card);
-      } else {
-        recycled.push(card);
+    // 1. Validate existing hand: swap any unplayable card 1-for-1 WITHOUT refilling the batch
+    const targetBatchSize = player.hand.length;
+    if (targetBatchSize > 0) {
+      const kept = [];
+      const recycled = [];
+      for (const card of player.hand) {
+        if (isCardValidToHold(room.chess, side, card)) {
+          kept.push(card);
+        } else {
+          recycled.push(card);
+        }
       }
-    }
-    player.hand = kept;
-    if (recycled.length > 0) {
-      player.drawPile.push(...recycled);
-      player.drawPile = shuffleArray(player.drawPile);
+      player.hand = kept;
+      if (recycled.length > 0) {
+        player.drawPile.push(...recycled);
+        player.drawPile = shuffleArray(player.drawPile);
+        // Replace only the recycled cards so hand count stays the same
+        while (player.hand.length < targetBatchSize) {
+          const idx = player.drawPile.findIndex((c) => isCardValidToHold(room.chess, side, c));
+          if (idx !== -1) {
+            player.hand.push(player.drawPile.splice(idx, 1)[0]);
+          } else if (player.drawPile.length > 0) {
+            player.hand.push(player.drawPile.shift());
+          } else {
+            break;
+          }
+        }
+      }
+      nextAction();
+      return false;
     }
 
-    // 2. Try filling hand up to HAND_SIZE from drawPile
+    // 2. Hand is at 0 cards: deal the next batch of 5 cards from drawPile!
     while (player.hand.length < HAND_SIZE) {
       const idx = player.drawPile.findIndex((c) => isCardValidToHold(room.chess, side, c));
       if (idx !== -1) {
@@ -214,15 +233,14 @@ export class GameManager {
       }
     }
 
-    // If hand is full OR drawPile still had valid cards, we're done unless drawPile emptied and discard has cards
+    // If batch is full, proceed immediately
     if (player.hand.length >= HAND_SIZE) {
       nextAction();
       return false;
     }
 
-    // Need reshuffle? Check if discardPile can supply cards
+    // If drawPile ran out / couldn't complete batch and discardPile has used cards, reshuffle this player's deck
     if (player.discardPile.length > 0) {
-      // Shift used cards + any unplayable leftovers into drawPile during the animated reshuffle break
       room.phase = 'RESHUFFLE';
       room.pendingAfterReshuffle = nextAction;
       room.reshuffleInfo = {
@@ -252,7 +270,7 @@ export class GameManager {
       return true;
     }
 
-    // No discard cards left either (e.g., extreme endgame); fill with any remaining cards so hand isn't empty
+    // Extreme endgame fallback (no discard cards left either)
     while (player.hand.length < HAND_SIZE && player.drawPile.length > 0) {
       player.hand.push(player.drawPile.shift());
     }

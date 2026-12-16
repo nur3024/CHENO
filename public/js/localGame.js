@@ -16,7 +16,7 @@ import {
   shuffleArray,
   isSideInCheck,
   countSidePieces,
-} from '/shared/chessEngine.js';
+} from '../shared/chessEngine.js';
 
 const HAND_SIZE = 5;
 
@@ -81,17 +81,32 @@ export class LocalMatchController {
 
   refreshHandOrReshuffle(side, nextFn) {
     const p = this.players[side];
-    const kept = [];
-    const recycled = [];
-    for (const c of p.hand) {
-      if (isCardValidToHold(this.chess, side, c)) kept.push(c);
-      else recycled.push(c);
-    }
-    p.hand = kept;
-    if (recycled.length) {
-      p.drawPile = shuffleArray([...p.drawPile, ...recycled]);
+    const targetBatchSize = p.hand.length;
+
+    // Batch-of-5 depletion: do NOT refill while cards remain in hand.
+    // Only replace invalid cards 1-for-1 to preserve current hand count.
+    if (targetBatchSize > 0) {
+      const kept = [];
+      const recycled = [];
+      for (const c of p.hand) {
+        if (isCardValidToHold(this.chess, side, c)) kept.push(c);
+        else recycled.push(c);
+      }
+      p.hand = kept;
+      if (recycled.length) {
+        p.drawPile = shuffleArray([...p.drawPile, ...recycled]);
+        while (p.hand.length < targetBatchSize) {
+          const idx = p.drawPile.findIndex((c) => isCardValidToHold(this.chess, side, c));
+          if (idx !== -1) p.hand.push(p.drawPile.splice(idx, 1)[0]);
+          else if (p.drawPile.length > 0) p.hand.push(p.drawPile.shift());
+          else break;
+        }
+      }
+      nextFn();
+      return;
     }
 
+    // Hand is at 0 cards: deal the next batch of 5 from drawPile
     while (p.hand.length < HAND_SIZE) {
       const idx = p.drawPile.findIndex((c) => isCardValidToHold(this.chess, side, c));
       if (idx !== -1) p.hand.push(p.drawPile.splice(idx, 1)[0]);
